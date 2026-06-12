@@ -1,0 +1,31 @@
+kind = "web"
+previewPath = "/"
+title = "Surveillance Platform"
+version = "1.0.0"
+id = "artifacts/surveillance-ui"
+router = "path"
+
+[[integratedSkills]]
+name = "react-vite"
+version = "1.0.0"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 18692
+
+[services.development]
+run = "pnpm --filter @workspace/surveillance-ui run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/surveillance-ui", "run", "build" ]
+publicDir = "artifacts/surveillance-ui/dist/public"
+serve = "static"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "18692"
+BASE_PATH = "/"

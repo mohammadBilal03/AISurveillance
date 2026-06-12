@@ -1,22 +1,31 @@
 openapi: 3.1.0
 info:
-  # Do not change the title, if the title changes, the import paths will be broken
   title: Api
   version: 0.1.0
-  description: API specification
+  description: AI Surveillance Platform API
 servers:
   - url: /api
     description: Base API path
 tags:
   - name: health
     description: Health operations
+  - name: cameras
+    description: Camera management
+  - name: videos
+    description: Video ingestion and processing
+  - name: entities
+    description: Detected entity management and search
+  - name: map
+    description: Map visualization data
+  - name: stats
+    description: Dashboard statistics
+
 paths:
   /healthz:
     get:
       operationId: healthCheck
       tags: [health]
       summary: Health check
-      description: Returns server health status
       responses:
         "200":
           description: Healthy
@@ -24,13 +33,829 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+
+  /cameras:
+    get:
+      operationId: listCameras
+      tags: [cameras]
+      summary: List all cameras
+      responses:
+        "200":
+          description: List of cameras
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Camera"
+    post:
+      operationId: createCamera
+      tags: [cameras]
+      summary: Register a new camera
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CameraInput"
+      responses:
+        "201":
+          description: Camera created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Camera"
+
+  /cameras/{id}:
+    get:
+      operationId: getCamera
+      tags: [cameras]
+      summary: Get camera by ID
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Camera details
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Camera"
+        "404":
+          description: Not found
+    patch:
+      operationId: updateCamera
+      tags: [cameras]
+      summary: Update camera
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CameraUpdate"
+      responses:
+        "200":
+          description: Updated camera
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Camera"
+    delete:
+      operationId: deleteCamera
+      tags: [cameras]
+      summary: Delete camera
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "204":
+          description: Deleted
+
+  /videos:
+    get:
+      operationId: listVideos
+      tags: [videos]
+      summary: List all ingested videos
+      parameters:
+        - name: cameraId
+          in: query
+          schema:
+            type: ["integer", "null"]
+        - name: status
+          in: query
+          schema:
+            type: ["string", "null"]
+            enum: [pending, processing, completed, failed, null]
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+      responses:
+        "200":
+          description: List of videos
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Video"
+    post:
+      operationId: ingestVideo
+      tags: [videos]
+      summary: Ingest a new video (metadata registration)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/VideoInput"
+      responses:
+        "201":
+          description: Video registered
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Video"
+
+  /videos/{id}:
+    get:
+      operationId: getVideo
+      tags: [videos]
+      summary: Get video by ID
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Video details
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Video"
+        "404":
+          description: Not found
+    delete:
+      operationId: deleteVideo
+      tags: [videos]
+      summary: Delete video
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "204":
+          description: Deleted
+
+  /videos/{id}/process:
+    post:
+      operationId: processVideo
+      tags: [videos]
+      summary: Trigger AI processing on a video
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "202":
+          description: Processing started
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProcessingJob"
+
+  /videos/{id}/detections:
+    get:
+      operationId: getVideoDetections
+      tags: [videos]
+      summary: Get all detections for a video
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: entityType
+          in: query
+          schema:
+            type: ["string", "null"]
+      responses:
+        "200":
+          description: Detections list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Detection"
+
+  /entities:
+    get:
+      operationId: listEntities
+      tags: [entities]
+      summary: Search and list detected entities
+      parameters:
+        - name: type
+          in: query
+          schema:
+            type: ["string", "null"]
+            enum: [person, vehicle, object, null]
+        - name: query
+          in: query
+          schema:
+            type: ["string", "null"]
+        - name: startTime
+          in: query
+          schema:
+            type: ["string", "null"]
+        - name: endTime
+          in: query
+          schema:
+            type: ["string", "null"]
+        - name: cameraId
+          in: query
+          schema:
+            type: ["integer", "null"]
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+      responses:
+        "200":
+          description: List of entities
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Entity"
+
+  /entities/{id}:
+    get:
+      operationId: getEntity
+      tags: [entities]
+      summary: Get entity by ID
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Entity details
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Entity"
+        "404":
+          description: Not found
+    patch:
+      operationId: updateEntity
+      tags: [entities]
+      summary: Update entity label or notes
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EntityUpdate"
+      responses:
+        "200":
+          description: Updated entity
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Entity"
+
+  /entities/{id}/tracks:
+    get:
+      operationId: getEntityTracks
+      tags: [entities]
+      summary: Get full movement track history for an entity
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Track history
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/TrackPoint"
+
+  /entities/{id}/sightings:
+    get:
+      operationId: getEntitySightings
+      tags: [entities]
+      summary: Get all camera sightings for an entity (cross-camera timeline)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Sightings across cameras
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Sighting"
+
+  /map/entities:
+    get:
+      operationId: getMapEntities
+      tags: [map]
+      summary: Get entity last-known positions for map display
+      parameters:
+        - name: type
+          in: query
+          schema:
+            type: ["string", "null"]
+        - name: startTime
+          in: query
+          schema:
+            type: ["string", "null"]
+        - name: endTime
+          in: query
+          schema:
+            type: ["string", "null"]
+      responses:
+        "200":
+          description: Map entity data
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/MapEntity"
+
+  /map/tracks:
+    get:
+      operationId: getMapTracks
+      tags: [map]
+      summary: Get movement paths for map polyline rendering
+      parameters:
+        - name: entityIds
+          in: query
+          schema:
+            type: ["string", "null"]
+        - name: startTime
+          in: query
+          schema:
+            type: ["string", "null"]
+        - name: endTime
+          in: query
+          schema:
+            type: ["string", "null"]
+      responses:
+        "200":
+          description: Track paths
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/EntityTrack"
+
+  /map/cameras:
+    get:
+      operationId: getMapCameras
+      tags: [map]
+      summary: Get camera locations for map overlay
+      responses:
+        "200":
+          description: Camera map data
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/MapCamera"
+
+  /stats/dashboard:
+    get:
+      operationId: getDashboardStats
+      tags: [stats]
+      summary: Get high-level platform statistics
+      responses:
+        "200":
+          description: Dashboard statistics
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DashboardStats"
+
+  /stats/activity:
+    get:
+      operationId: getActivityFeed
+      tags: [stats]
+      summary: Get recent activity feed
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+      responses:
+        "200":
+          description: Activity items
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ActivityItem"
+
+  /stats/entity-counts:
+    get:
+      operationId: getEntityCounts
+      tags: [stats]
+      summary: Get entity detection counts by type and time
+      responses:
+        "200":
+          description: Entity count breakdown
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EntityCounts"
+
 components:
   schemas:
     HealthStatus:
       type: object
+      required: [status]
       properties:
         status:
           type: string
-      required:
-        - status
 
+    Camera:
+      type: object
+      required: [id, name, latitude, longitude, status, createdAt]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        location:
+          type: ["string", "null"]
+        latitude:
+          type: number
+        longitude:
+          type: number
+        streamUrl:
+          type: ["string", "null"]
+        status:
+          type: string
+          enum: [active, inactive, error]
+        videoCount:
+          type: integer
+        createdAt:
+          type: string
+
+    CameraInput:
+      type: object
+      required: [name, latitude, longitude]
+      properties:
+        name:
+          type: string
+        location:
+          type: string
+        latitude:
+          type: number
+        longitude:
+          type: number
+        streamUrl:
+          type: string
+        status:
+          type: string
+          enum: [active, inactive, error]
+          default: active
+
+    CameraUpdate:
+      type: object
+      properties:
+        name:
+          type: string
+        location:
+          type: string
+        latitude:
+          type: number
+        longitude:
+          type: number
+        streamUrl:
+          type: string
+        status:
+          type: string
+          enum: [active, inactive, error]
+
+    Video:
+      type: object
+      required: [id, cameraId, filename, status, createdAt]
+      properties:
+        id:
+          type: integer
+        cameraId:
+          type: integer
+        cameraName:
+          type: ["string", "null"]
+        filename:
+          type: string
+        filePath:
+          type: ["string", "null"]
+        fileSize:
+          type: ["integer", "null"]
+        durationSeconds:
+          type: ["integer", "null"]
+        recordedAt:
+          type: ["string", "null"]
+        status:
+          type: string
+          enum: [pending, processing, completed, failed]
+        detectionCount:
+          type: integer
+        entityCount:
+          type: integer
+        processingProgress:
+          type: ["integer", "null"]
+        errorMessage:
+          type: ["string", "null"]
+        createdAt:
+          type: string
+
+    VideoInput:
+      type: object
+      required: [cameraId, filename]
+      properties:
+        cameraId:
+          type: integer
+        filename:
+          type: string
+        filePath:
+          type: string
+        fileSize:
+          type: integer
+        durationSeconds:
+          type: integer
+        recordedAt:
+          type: string
+
+    ProcessingJob:
+      type: object
+      required: [videoId, status, startedAt]
+      properties:
+        videoId:
+          type: integer
+        status:
+          type: string
+        startedAt:
+          type: string
+        estimatedSeconds:
+          type: ["integer", "null"]
+
+    Detection:
+      type: object
+      required: [id, videoId, entityId, entityType, frameTimestamp, confidence, createdAt]
+      properties:
+        id:
+          type: integer
+        videoId:
+          type: integer
+        entityId:
+          type: integer
+        entityType:
+          type: string
+          enum: [person, vehicle, object]
+        frameTimestamp:
+          type: string
+        latitude:
+          type: ["number", "null"]
+        longitude:
+          type: ["number", "null"]
+        confidence:
+          type: number
+        bbox:
+          type: ["string", "null"]
+        attributes:
+          type: ["string", "null"]
+        createdAt:
+          type: string
+
+    Entity:
+      type: object
+      required: [id, type, reidId, firstSeenAt, lastSeenAt, createdAt]
+      properties:
+        id:
+          type: integer
+        type:
+          type: string
+          enum: [person, vehicle, object]
+        reidId:
+          type: string
+        label:
+          type: ["string", "null"]
+        notes:
+          type: ["string", "null"]
+        thumbnailUrl:
+          type: ["string", "null"]
+        attributes:
+          type: ["string", "null"]
+        firstSeenAt:
+          type: string
+        lastSeenAt:
+          type: string
+        cameraCount:
+          type: integer
+        detectionCount:
+          type: integer
+        createdAt:
+          type: string
+
+    EntityUpdate:
+      type: object
+      properties:
+        label:
+          type: string
+        notes:
+          type: string
+
+    TrackPoint:
+      type: object
+      required: [timestamp, latitude, longitude, cameraId]
+      properties:
+        timestamp:
+          type: string
+        latitude:
+          type: number
+        longitude:
+          type: number
+        cameraId:
+          type: integer
+        cameraName:
+          type: ["string", "null"]
+        confidence:
+          type: number
+
+    Sighting:
+      type: object
+      required: [cameraId, cameraName, timestamp, detectionId]
+      properties:
+        cameraId:
+          type: integer
+        cameraName:
+          type: string
+        latitude:
+          type: number
+        longitude:
+          type: number
+        timestamp:
+          type: string
+        detectionId:
+          type: integer
+        confidence:
+          type: number
+
+    MapEntity:
+      type: object
+      required: [entityId, type, latitude, longitude, lastSeenAt]
+      properties:
+        entityId:
+          type: integer
+        type:
+          type: string
+        label:
+          type: ["string", "null"]
+        latitude:
+          type: number
+        longitude:
+          type: number
+        lastSeenAt:
+          type: string
+        cameraId:
+          type: integer
+
+    EntityTrack:
+      type: object
+      required: [entityId, type, points]
+      properties:
+        entityId:
+          type: integer
+        type:
+          type: string
+        label:
+          type: ["string", "null"]
+        points:
+          type: array
+          items:
+            $ref: "#/components/schemas/TrackPoint"
+
+    MapCamera:
+      type: object
+      required: [id, name, latitude, longitude, status]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        latitude:
+          type: number
+        longitude:
+          type: number
+        status:
+          type: string
+        activeEntities:
+          type: integer
+
+    DashboardStats:
+      type: object
+      required: [totalCameras, activeCameras, totalVideos, processedVideos, totalEntities, totalDetections, processingQueue]
+      properties:
+        totalCameras:
+          type: integer
+        activeCameras:
+          type: integer
+        totalVideos:
+          type: integer
+        processedVideos:
+          type: integer
+        totalEntities:
+          type: integer
+        personCount:
+          type: integer
+        vehicleCount:
+          type: integer
+        objectCount:
+          type: integer
+        totalDetections:
+          type: integer
+        processingQueue:
+          type: integer
+        recentDetections:
+          type: integer
+
+    ActivityItem:
+      type: object
+      required: [id, type, message, timestamp]
+      properties:
+        id:
+          type: integer
+        type:
+          type: string
+          enum: [detection, processing, camera, alert]
+        message:
+          type: string
+        entityType:
+          type: ["string", "null"]
+        cameraName:
+          type: ["string", "null"]
+        timestamp:
+          type: string
+
+    EntityCounts:
+      type: object
+      required: [byType, byHour]
+      properties:
+        byType:
+          type: array
+          items:
+            type: object
+            required: [type, count]
+            properties:
+              type:
+                type: string
+              count:
+                type: integer
+        byHour:
+          type: array
+          items:
+            type: object
+            required: [hour, count]
+            properties:
+              hour:
+                type: string
+              count:
+                type: integer

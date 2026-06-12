@@ -1,0 +1,3 @@
+- [Drizzle execute pattern](drizzle-execute-pattern.md) — `db.execute()` with node-postgres returns QueryResult; always use `.rows[0]`, never array destructure
+- [Orval collision fix](orval-collision-fix.md) — never add separate TypeScript schemas output to Zod orval config; causes naming collisions
+- [Leaflet setup](leaflet-setup.md) — must fix default icon with mergeOptions before creating markers; import CSS dynamically in useEffect
