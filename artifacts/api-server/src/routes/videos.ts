@@ -1,4 +1,5 @@
 import { Router } from "express";
+import fs from "fs";
 import { db } from "@workspace/db";
 import { videosTable, camerasTable, detectionsTable } from "@workspace/db";
 import { eq, sql, and } from "drizzle-orm";
@@ -12,6 +13,7 @@ import {
   ListVideosQueryParams,
 } from "@workspace/api-zod";
 import { simulateProcessing } from "../lib/ai-processor";
+import { videoUpload } from "../lib/upload";
 
 const router = Router();
 
@@ -92,6 +94,53 @@ router.post("/videos", async (req, res) => {
     createdAt: video.createdAt.toISOString(),
     detectionCount: 0,
     entityCount: 0,
+  });
+});
+
+router.post("/videos/upload", videoUpload.single("file"), async (req, res) => {
+  if (!req.file) {
+    res.status(400).json({ error: "No file uploaded" });
+    return;
+  }
+
+  const cameraId = Number(req.body.cameraId);
+  if (!cameraId || isNaN(cameraId)) {
+    fs.unlinkSync(req.file.path);
+    res.status(400).json({ error: "cameraId is required" });
+    return;
+  }
+
+  const autoProcess = req.body.autoProcess === "true";
+
+  const [video] = await db
+    .insert(videosTable)
+    .values({
+      cameraId,
+      filename: req.file.originalname,
+      filePath: req.file.path,
+      fileSize: req.file.size,
+      status: "pending",
+    })
+    .returning();
+
+  if (autoProcess) {
+    await db
+      .update(videosTable)
+      .set({ status: "processing", processingProgress: 0, updatedAt: new Date() })
+      .where(eq(videosTable.id, video.id));
+
+    simulateProcessing(video.id, cameraId, 60).catch(() => {});
+  }
+
+  res.status(201).json({
+    ...video,
+    status: autoProcess ? "processing" : "pending",
+    cameraName: null,
+    recordedAt: null,
+    createdAt: video.createdAt.toISOString(),
+    detectionCount: 0,
+    entityCount: 0,
+    fileSize: req.file.size,
   });
 });
 
