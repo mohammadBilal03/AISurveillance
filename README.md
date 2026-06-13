@@ -508,7 +508,3 @@ The map, entity search, and dashboard all consume `detections` — no other code
 5. **Drizzle ORM + raw SQL**: Simple CRUD uses Drizzle's query builder. Complex aggregations (entity counts per camera, cross-camera sighting dedup, hourly heatmaps) use tagged `sql\`...\`` for full SQL expressiveness without an ORM fighting you.
 
 ---
-
-## License
-
-MIT
