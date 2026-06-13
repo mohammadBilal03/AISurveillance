@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useCallback } from "react";
+import { useQuery } from "@tanstack/react-query";
 import {
   useGetMapEntities, useGetMapCameras, useGetMapTracks,
   getGetMapEntitiesQueryKey, getGetMapCamerasQueryKey, getGetMapTracksQueryKey,
 } from "@workspace/api-client-react";
 import { Button } from "@/components/ui/button";
-import { User, Car, Package, Camera, Layers } from "lucide-react";
+import { User, Car, Package, Layers, Flame } from "lucide-react";
 import { useRealtime, type WsEvent } from "@/hooks/useRealtime";
 
 const ENTITY_COLORS: Record<string, string> = {
@@ -13,9 +14,36 @@ const ENTITY_COLORS: Record<string, string> = {
   object: "#22c55e",
 };
 
+const CELL_SIZE = 0.002; // ~200m grid squares
+
+function cellKey(lat: number, lng: number): string {
+  const r = Math.floor(lat / CELL_SIZE);
+  const c = Math.floor(lng / CELL_SIZE);
+  return `${r},${c}`;
+}
+
+function cellBounds(key: string): [[number, number], [number, number]] {
+  const [r, c] = key.split(",").map(Number);
+  return [
+    [r * CELL_SIZE, c * CELL_SIZE],
+    [(r + 1) * CELL_SIZE, (c + 1) * CELL_SIZE],
+  ];
+}
+
+function heatFillColor(count: number, maxCount: number): string {
+  const t = Math.min(count / Math.max(maxCount, 1), 1);
+  if (t < 0.25) return `rgba(255,200,0,${(0.15 + t * 0.5).toFixed(2)})`;
+  if (t < 0.55) return `rgba(255,120,0,${(0.3 + t * 0.4).toFixed(2)})`;
+  if (t < 0.80) return `rgba(255,50,0,${(0.4 + t * 0.35).toFixed(2)})`;
+  return `rgba(220,0,0,${(0.55 + t * 0.35).toFixed(2)})`;
+}
+
+type HeatPoint = { lat: number; lng: number };
+
 export default function MapPage() {
   const [typeFilter, setTypeFilter] = useState<string | undefined>(undefined);
   const [showTracks, setShowTracks] = useState(false);
+  const [showHeatmap, setShowHeatmap] = useState(false);
   const [liveCount, setLiveCount] = useState(0);
 
   const mapRef = useRef<any>(null);
@@ -25,6 +53,24 @@ export default function MapPage() {
   const tracksRef = useRef<any[]>([]);
   const cameraMarkersRef = useRef<any[]>([]);
 
+  // heatmap grid: cellKey → { count, rect }
+  const heatGridRef = useRef<Map<string, { count: number; rect: any }>>(new Map());
+  const heatPaneRef = useRef<boolean>(false);
+
+  // --- Heatmap data fetch ---
+  const { data: heatPoints } = useQuery<HeatPoint[]>({
+    queryKey: ["map-heatmap", typeFilter],
+    queryFn: async () => {
+      const url = typeFilter ? `/api/map/heatmap?type=${typeFilter}` : `/api/map/heatmap`;
+      const res = await fetch(url);
+      if (!res.ok) throw new Error("heatmap fetch failed");
+      return res.json() as Promise<HeatPoint[]>;
+    },
+    enabled: showHeatmap,
+    staleTime: 30_000,
+  });
+
+  // --- Entity data ---
   const { data: entities } = useGetMapEntities(
     typeFilter ? { type: typeFilter } : {},
     { query: { queryKey: getGetMapEntitiesQueryKey(typeFilter ? { type: typeFilter } : {}) } }
@@ -35,8 +81,49 @@ export default function MapPage() {
     { query: { queryKey: getGetMapTracksQueryKey({}), enabled: showTracks } }
   );
 
-  // Live detection handler — animate marker when a detection arrives
-  const handleEvent = (event: WsEvent) => {
+  // --- Helpers ---
+  const ensureHeatPane = useCallback((L: any, map: any) => {
+    if (!heatPaneRef.current) {
+      map.createPane("heatmap");
+      map.getPane("heatmap").style.zIndex = "350";
+      map.getPane("heatmap").style.pointerEvents = "none";
+      heatPaneRef.current = true;
+    }
+  }, []);
+
+  const updateCell = useCallback((key: string, count: number, maxCount: number) => {
+    const L = leafletRef.current;
+    const map = mapRef.current;
+    if (!L || !map) return;
+
+    const fill = heatFillColor(count, maxCount);
+    const existing = heatGridRef.current.get(key);
+    if (existing) {
+      existing.rect.setStyle({ fillColor: fill, fillOpacity: 1, color: "transparent" });
+    } else {
+      ensureHeatPane(L, map);
+      const bounds = cellBounds(key);
+      const rect = L.rectangle(bounds, {
+        color: "transparent",
+        weight: 0,
+        fillColor: fill,
+        fillOpacity: 1,
+        pane: "heatmap",
+        interactive: false,
+      }).addTo(map);
+      heatGridRef.current.set(key, { count, rect });
+    }
+  }, [ensureHeatPane]);
+
+  const clearHeatmap = useCallback(() => {
+    for (const { rect } of heatGridRef.current.values()) {
+      rect.remove();
+    }
+    heatGridRef.current.clear();
+  }, []);
+
+  // --- Live detection handler ---
+  const handleEvent = useCallback((event: WsEvent) => {
     if (event.type !== "detection") return;
     const L = leafletRef.current;
     const map = mapRef.current;
@@ -44,10 +131,10 @@ export default function MapPage() {
 
     setLiveCount((n) => n + 1);
 
+    // Animate entity marker
     const existing = markersRef.current.get(event.entityId);
     if (existing) {
       existing.setLatLng([event.latitude, event.longitude]);
-      // Brief glow pulse
       const el = existing.getElement() as HTMLElement | undefined;
       if (el) {
         el.style.transform = (el.style.transform || "") + " scale(1.8)";
@@ -57,11 +144,31 @@ export default function MapPage() {
         }, 250);
       }
     }
-  };
+
+    // Increment heatmap cell in real-time
+    if (showHeatmap) {
+      const key = cellKey(event.latitude, event.longitude);
+      const entry = heatGridRef.current.get(key);
+      const newCount = (entry?.count ?? 0) + 1;
+
+      // compute current max
+      let maxCount = 1;
+      for (const cell of heatGridRef.current.values()) maxCount = Math.max(maxCount, cell.count);
+      maxCount = Math.max(maxCount, newCount);
+
+      if (entry) {
+        entry.count = newCount;
+        updateCell(key, newCount, maxCount);
+      } else {
+        heatGridRef.current.set(key, { count: newCount, rect: null });
+        updateCell(key, newCount, maxCount);
+      }
+    }
+  }, [showHeatmap, updateCell]);
 
   const { status: wsStatus } = useRealtime(handleEvent);
 
-  // Initialize map once
+  // --- Initialize map once ---
   useEffect(() => {
     if (!mapDivRef.current || mapRef.current) return;
 
@@ -97,13 +204,38 @@ export default function MapPage() {
     };
   }, []);
 
-  // Sync entity markers from fetched data
+  // --- Render / clear heatmap when toggle or data changes ---
+  useEffect(() => {
+    if (!showHeatmap) {
+      clearHeatmap();
+      return;
+    }
+    if (!heatPoints || heatPoints.length === 0) return;
+
+    // Build grid counts
+    const counts = new Map<string, number>();
+    for (const pt of heatPoints) {
+      const key = cellKey(pt.lat, pt.lng);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    const maxCount = Math.max(...counts.values(), 1);
+
+    // Remove old cells and re-draw
+    clearHeatmap();
+    for (const [key, count] of counts) {
+      updateCell(key, count, maxCount);
+      // updateCell creates the rect but sets count via heatGridRef only if it's new
+      const existing = heatGridRef.current.get(key);
+      if (existing) existing.count = count;
+    }
+  }, [showHeatmap, heatPoints, clearHeatmap, updateCell]);
+
+  // --- Sync entity markers ---
   useEffect(() => {
     const map = mapRef.current;
     const L = leafletRef.current;
     if (!map || !L || !entities) return;
 
-    // Remove markers for entities no longer in the list
     const newIds = new Set(entities.map((e) => e.entityId));
     for (const [id, marker] of markersRef.current) {
       if (!newIds.has(id)) {
@@ -112,7 +244,6 @@ export default function MapPage() {
       }
     }
 
-    // Add or update markers
     entities.forEach((entity) => {
       const color = ENTITY_COLORS[entity.type] ?? "#ffffff";
       const iconHtml = `<div style="
@@ -138,7 +269,7 @@ export default function MapPage() {
     });
   }, [entities]);
 
-  // Camera markers
+  // --- Camera markers ---
   useEffect(() => {
     const map = mapRef.current;
     const L = leafletRef.current;
@@ -178,7 +309,7 @@ export default function MapPage() {
     });
   }, [cameras]);
 
-  // Track polylines
+  // --- Track polylines ---
   useEffect(() => {
     const map = mapRef.current;
     const L = leafletRef.current;
@@ -235,6 +366,15 @@ export default function MapPage() {
         >
           {showTracks ? "Hide" : "Show"} Tracks
         </Button>
+        <Button
+          variant={showHeatmap ? "default" : "outline"}
+          size="sm"
+          className={`h-7 text-xs font-mono uppercase px-3 ${showHeatmap ? "bg-amber-500/80 border-amber-400 hover:bg-amber-500 text-black" : ""}`}
+          onClick={() => setShowHeatmap((v) => !v)}
+        >
+          <Flame className="w-3 h-3 mr-1" />
+          {showHeatmap ? "Hide" : "Show"} Heat
+        </Button>
 
         {/* Live WS indicator */}
         <div className="h-4 w-px bg-border" />
@@ -254,6 +394,16 @@ export default function MapPage() {
             <div className="w-3 h-3 rounded-sm bg-green-500" style={{ boxShadow: "0 0 4px #22c55e" }} />
             <span className="text-xs text-muted-foreground font-mono">Camera</span>
           </div>
+          {showHeatmap && (
+            <div className="flex items-center gap-1 text-xs font-mono text-muted-foreground ml-1">
+              <div className="flex gap-0.5 items-center">
+                {["rgba(255,200,0,0.5)", "rgba(255,120,0,0.6)", "rgba(255,50,0,0.7)", "rgba(220,0,0,0.85)"].map((c, i) => (
+                  <div key={i} className="w-3 h-3 rounded-sm" style={{ background: c }} />
+                ))}
+              </div>
+              <span className="ml-1">low → high</span>
+            </div>
+          )}
         </div>
       </div>
 

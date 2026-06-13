@@ -133,6 +133,26 @@ router.get("/map/tracks", async (req, res) => {
   );
 });
 
+router.get("/map/heatmap", async (req, res) => {
+  const type = typeof req.query.type === "string" ? req.query.type : null;
+  const typeCond = type ? sql`AND e.type = ${type}` : sql``;
+
+  const result = await db.execute<{ lat: number; lng: number }>(sql`
+    SELECT d.latitude AS lat, d.longitude AS lng
+    FROM detections d
+    JOIN entities e ON d.entity_id = e.id
+    WHERE d.latitude IS NOT NULL AND d.longitude IS NOT NULL
+      ${typeCond}
+    ORDER BY d.frame_timestamp DESC
+    LIMIT 2000
+  `);
+
+  res.json(result.rows.map((r) => ({
+    lat: Number(r.lat),
+    lng: Number(r.lng),
+  })));
+});
+
 router.get("/map/cameras", async (req, res) => {
   const cameras = await db.select().from(camerasTable).orderBy(camerasTable.id);
 
