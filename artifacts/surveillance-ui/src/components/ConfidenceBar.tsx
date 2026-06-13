@@ -1,17 +1,19 @@
-import { Progress } from "@/components/ui/progress";
-
 export function ConfidenceBar({ confidence }: { confidence: number }) {
-  // confidence is likely 0-1 or 0-100. Let's assume 0-1 and scale.
   const percent = confidence <= 1 ? confidence * 100 : confidence;
-  
-  let color = "bg-primary";
-  if (percent < 50) color = "bg-destructive";
-  else if (percent < 80) color = "bg-amber-500";
-  else color = "bg-emerald-500";
+
+  let color = "#00d4ff";
+  if (percent < 50) color = "#ef4444";
+  else if (percent < 80) color = "#f59e0b";
+  else color = "#10b981";
 
   return (
     <div className="flex items-center gap-2">
-      <Progress value={percent} className="h-2 w-full" indicatorClassName={color} />
+      <div className="h-2 w-full bg-muted rounded-full overflow-hidden">
+        <div
+          className="h-full rounded-full transition-all duration-300"
+          style={{ width: `${percent}%`, background: color }}
+        />
+      </div>
       <span className="text-xs font-mono w-12 text-right">{percent.toFixed(1)}%</span>
     </div>
   );

@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { useGetMapEntities, useGetMapCameras, useGetMapTracks, getGetMapEntitiesQueryKey, getGetMapCamerasQueryKey, getGetMapTracksQueryKey } from "@workspace/api-client-react";
+import {
+  useGetMapEntities, useGetMapCameras, useGetMapTracks,
+  getGetMapEntitiesQueryKey, getGetMapCamerasQueryKey, getGetMapTracksQueryKey,
+} from "@workspace/api-client-react";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { User, Car, Package, Camera, Layers } from "lucide-react";
+import { useRealtime, type WsEvent } from "@/hooks/useRealtime";
 
 const ENTITY_COLORS: Record<string, string> = {
   person: "#ef4444",
@@ -10,21 +13,15 @@ const ENTITY_COLORS: Record<string, string> = {
   object: "#22c55e",
 };
 
-function MapContainer({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="relative flex-1 flex flex-col min-h-0 overflow-hidden">
-      {children}
-    </div>
-  );
-}
-
 export default function MapPage() {
   const [typeFilter, setTypeFilter] = useState<string | undefined>(undefined);
   const [showTracks, setShowTracks] = useState(false);
+  const [liveCount, setLiveCount] = useState(0);
+
   const mapRef = useRef<any>(null);
   const mapDivRef = useRef<HTMLDivElement>(null);
   const leafletRef = useRef<any>(null);
-  const markersRef = useRef<any[]>([]);
+  const markersRef = useRef<Map<number, any>>(new Map());
   const tracksRef = useRef<any[]>([]);
   const cameraMarkersRef = useRef<any[]>([]);
 
@@ -38,6 +35,33 @@ export default function MapPage() {
     { query: { queryKey: getGetMapTracksQueryKey({}), enabled: showTracks } }
   );
 
+  // Live detection handler — animate marker when a detection arrives
+  const handleEvent = (event: WsEvent) => {
+    if (event.type !== "detection") return;
+    const L = leafletRef.current;
+    const map = mapRef.current;
+    if (!L || !map) return;
+
+    setLiveCount((n) => n + 1);
+
+    const existing = markersRef.current.get(event.entityId);
+    if (existing) {
+      existing.setLatLng([event.latitude, event.longitude]);
+      // Brief glow pulse
+      const el = existing.getElement() as HTMLElement | undefined;
+      if (el) {
+        el.style.transform = (el.style.transform || "") + " scale(1.8)";
+        el.style.transition = "transform 0.2s ease-out";
+        setTimeout(() => {
+          el.style.transform = el.style.transform.replace(" scale(1.8)", "");
+        }, 250);
+      }
+    }
+  };
+
+  const { status: wsStatus } = useRealtime(handleEvent);
+
+  // Initialize map once
   useEffect(() => {
     if (!mapDivRef.current || mapRef.current) return;
 
@@ -73,45 +97,48 @@ export default function MapPage() {
     };
   }, []);
 
-  // Update entity markers
+  // Sync entity markers from fetched data
   useEffect(() => {
     const map = mapRef.current;
     const L = leafletRef.current;
     if (!map || !L || !entities) return;
 
-    markersRef.current.forEach((m) => m.remove());
-    markersRef.current = [];
+    // Remove markers for entities no longer in the list
+    const newIds = new Set(entities.map((e) => e.entityId));
+    for (const [id, marker] of markersRef.current) {
+      if (!newIds.has(id)) {
+        marker.remove();
+        markersRef.current.delete(id);
+      }
+    }
 
+    // Add or update markers
     entities.forEach((entity) => {
       const color = ENTITY_COLORS[entity.type] ?? "#ffffff";
-      const icon = L.divIcon({
-        className: "",
-        html: `<div style="
-          width: 14px; height: 14px;
-          background: ${color};
-          border: 2px solid rgba(255,255,255,0.8);
-          border-radius: 50%;
-          box-shadow: 0 0 8px ${color};
-        "></div>`,
-        iconSize: [14, 14],
-        iconAnchor: [7, 7],
-      });
+      const iconHtml = `<div style="
+        width:14px;height:14px;
+        background:${color};
+        border:2px solid rgba(255,255,255,0.8);
+        border-radius:50%;
+        box-shadow:0 0 8px ${color};
+        transition:transform 0.2s ease-out;
+      "></div>`;
 
-      const marker = L.marker([entity.latitude, entity.longitude], { icon })
-        .addTo(map)
-        .bindPopup(`
-          <div style="font-family:monospace;font-size:12px;color:#111">
-            <strong>${entity.label || `Entity #${entity.entityId}`}</strong><br/>
-            Type: ${entity.type}<br/>
-            Last seen: ${new Date(entity.lastSeenAt).toLocaleTimeString()}
-          </div>
-        `);
-
-      markersRef.current.push(marker);
+      const existing = markersRef.current.get(entity.entityId);
+      if (existing) {
+        existing.setLatLng([entity.latitude, entity.longitude]);
+        existing.getPopup()?.setContent(popupHtml(entity));
+      } else {
+        const icon = L.divIcon({ className: "", html: iconHtml, iconSize: [14, 14], iconAnchor: [7, 7] });
+        const marker = L.marker([entity.latitude, entity.longitude], { icon })
+          .addTo(map)
+          .bindPopup(popupHtml(entity));
+        markersRef.current.set(entity.entityId, marker);
+      }
     });
   }, [entities]);
 
-  // Update camera markers
+  // Camera markers
   useEffect(() => {
     const map = mapRef.current;
     const L = leafletRef.current;
@@ -125,13 +152,13 @@ export default function MapPage() {
       const icon = L.divIcon({
         className: "",
         html: `<div style="
-          width: 18px; height: 18px;
-          background: ${statusColor};
-          border: 2px solid rgba(255,255,255,0.7);
-          border-radius: 3px;
+          width:18px;height:18px;
+          background:${statusColor};
+          border:2px solid rgba(255,255,255,0.7);
+          border-radius:3px;
           display:flex;align-items:center;justify-content:center;
           font-size:10px;
-          box-shadow: 0 0 6px ${statusColor};
+          box-shadow:0 0 6px ${statusColor};
         ">&#128247;</div>`,
         iconSize: [18, 18],
         iconAnchor: [9, 9],
@@ -151,7 +178,7 @@ export default function MapPage() {
     });
   }, [cameras]);
 
-  // Update track polylines
+  // Track polylines
   useEffect(() => {
     const map = mapRef.current;
     const L = leafletRef.current;
@@ -208,6 +235,14 @@ export default function MapPage() {
         >
           {showTracks ? "Hide" : "Show"} Tracks
         </Button>
+
+        {/* Live WS indicator */}
+        <div className="h-4 w-px bg-border" />
+        <div className={`flex items-center gap-1.5 text-xs font-mono ${wsStatus === "connected" ? "text-green-400" : wsStatus === "connecting" ? "text-amber-400" : "text-red-400"}`}>
+          <div className={`w-2 h-2 rounded-full ${wsStatus === "connected" ? "bg-green-400 animate-pulse" : wsStatus === "connecting" ? "bg-amber-400" : "bg-red-500"}`} />
+          {wsStatus === "connected" ? `Live · ${liveCount} events` : wsStatus === "connecting" ? "Connecting…" : "Offline"}
+        </div>
+
         <div className="ml-auto flex items-center gap-3">
           {[["person", "#ef4444"], ["vehicle", "#3b82f6"], ["object", "#22c55e"]].map(([type, color]) => (
             <div key={type} className="flex items-center gap-1.5">
@@ -226,4 +261,14 @@ export default function MapPage() {
       <div ref={mapDivRef} className="flex-1" style={{ minHeight: 0 }} />
     </div>
   );
+}
+
+function popupHtml(entity: { entityId: number; label?: string | null; type: string; lastSeenAt: string }) {
+  return `
+    <div style="font-family:monospace;font-size:12px;color:#111">
+      <strong>${entity.label || `Entity #${entity.entityId}`}</strong><br/>
+      Type: ${entity.type}<br/>
+      Last seen: ${new Date(entity.lastSeenAt).toLocaleTimeString()}
+    </div>
+  `;
 }

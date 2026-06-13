@@ -1,7 +1,8 @@
 import { db } from "@workspace/db";
-import { videosTable, entitiesTable, detectionsTable } from "@workspace/db";
+import { videosTable, entitiesTable, detectionsTable, camerasTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import { logger } from "./logger";
+import { broadcast } from "./ws";
 import { randomUUID } from "crypto";
 
 const ENTITY_TYPES = ["person", "vehicle", "object"] as const;
@@ -18,7 +19,7 @@ async function getOrCreateEntity(
   type: string,
   reidId: string,
   firstSeen: Date
-): Promise<number> {
+): Promise<{ id: number; isNew: boolean }> {
   const existing = await db
     .select({ id: entitiesTable.id })
     .from(entitiesTable)
@@ -29,7 +30,7 @@ async function getOrCreateEntity(
       .update(entitiesTable)
       .set({ lastSeenAt: firstSeen, updatedAt: new Date() })
       .where(eq(entitiesTable.id, existing[0].id));
-    return existing[0].id;
+    return { id: existing[0].id, isNew: false };
   }
 
   const [entity] = await db
@@ -42,7 +43,7 @@ async function getOrCreateEntity(
     })
     .returning({ id: entitiesTable.id });
 
-  return entity.id;
+  return { id: entity.id, isNew: true };
 }
 
 /**
@@ -62,34 +63,47 @@ export async function simulateProcessing(
   durationSeconds: number
 ): Promise<void> {
   const cameraRows = await db
-    .select({ latitude: (await import("@workspace/db")).camerasTable.latitude, longitude: (await import("@workspace/db")).camerasTable.longitude })
-    .from((await import("@workspace/db")).camerasTable)
-    .where(eq((await import("@workspace/db")).camerasTable.id, cameraId));
+    .select({ latitude: camerasTable.latitude, longitude: camerasTable.longitude, name: camerasTable.name })
+    .from(camerasTable)
+    .where(eq(camerasTable.id, cameraId));
 
   const baseLat = cameraRows[0]?.latitude ?? 40.7128;
   const baseLng = cameraRows[0]?.longitude ?? -74.006;
+  const cameraName = cameraRows[0]?.name ?? `Camera ${cameraId}`;
 
   try {
     const totalFrames = Math.min(durationSeconds * 2, 200);
     const entityCount = Math.floor(randomBetween(2, 6));
 
-    const entityIds: number[] = [];
+    const entityMeta: Array<{ id: number; type: string; reidId: string }> = [];
+
     for (let e = 0; e < entityCount; e++) {
       const type = ENTITY_TYPES[Math.floor(Math.random() * ENTITY_TYPES.length)];
       const reidId = `reid-${type}-${randomUUID().slice(0, 8)}`;
       const firstSeen = new Date(Date.now() - durationSeconds * 1000 + e * 5000);
-      const entityId = await getOrCreateEntity(type, reidId, firstSeen);
-      entityIds.push(entityId);
+      const { id, isNew } = await getOrCreateEntity(type, reidId, firstSeen);
+
+      entityMeta.push({ id, type, reidId });
+
+      if (isNew) {
+        broadcast({ type: "entity_new", entityId: id, entityType: type, reidId });
+      }
     }
 
     const batchSize = 20;
+    let activityCounter = Date.now();
+
     for (let frame = 0; frame < totalFrames; frame++) {
-      if (frame % batchSize === 0) {
+      const isBatchBoundary = frame % batchSize === 0;
+
+      if (isBatchBoundary) {
         const progress = Math.round((frame / totalFrames) * 90);
         await db
           .update(videosTable)
           .set({ processingProgress: progress })
           .where(eq(videosTable.id, videoId));
+
+        broadcast({ type: "video_progress", videoId, progress });
         await new Promise((r) => setTimeout(r, 100));
       }
 
@@ -99,21 +113,20 @@ export async function simulateProcessing(
           (frame / totalFrames) * durationSeconds * 1000
       );
 
-      for (const entityId of entityIds) {
+      for (const entity of entityMeta) {
         if (Math.random() < 0.55) {
-          const [entity] = await db
-            .select({ type: entitiesTable.type })
-            .from(entitiesTable)
-            .where(eq(entitiesTable.id, entityId));
+          const lat = jitter(baseLat, 0.004);
+          const lng = jitter(baseLng, 0.004);
+          const confidence = randomBetween(0.6, 0.99);
 
           await db.insert(detectionsTable).values({
             videoId,
-            entityId,
+            entityId: entity.id,
             entityType: entity.type,
             frameTimestamp: frameTime,
-            latitude: jitter(baseLat, 0.004),
-            longitude: jitter(baseLng, 0.004),
-            confidence: randomBetween(0.6, 0.99),
+            latitude: lat,
+            longitude: lng,
+            confidence,
             bbox: JSON.stringify({
               x: Math.floor(randomBetween(0, 1200)),
               y: Math.floor(randomBetween(0, 700)),
@@ -121,6 +134,29 @@ export async function simulateProcessing(
               h: Math.floor(randomBetween(80, 300)),
             }),
           });
+
+          broadcast({
+            type: "detection",
+            entityId: entity.id,
+            entityType: entity.type,
+            latitude: lat,
+            longitude: lng,
+            frameTimestamp: frameTime.toISOString(),
+            confidence,
+            videoId,
+            cameraId,
+          });
+
+          if (isBatchBoundary) {
+            const typeLabel = entity.type.charAt(0).toUpperCase() + entity.type.slice(1);
+            broadcast({
+              type: "activity",
+              id: ++activityCounter,
+              message: `${typeLabel} detected near ${cameraName} (conf: ${confidence.toFixed(2)})`,
+              entityType: entity.type,
+              timestamp: frameTime.toISOString(),
+            });
+          }
         }
       }
     }
@@ -130,6 +166,7 @@ export async function simulateProcessing(
       .set({ status: "completed", processingProgress: 100, updatedAt: new Date() })
       .where(eq(videosTable.id, videoId));
 
+    broadcast({ type: "video_complete", videoId });
     logger.info({ videoId, entityCount }, "AI processing completed");
   } catch (err) {
     logger.error({ err, videoId }, "AI processing failed");
@@ -137,5 +174,7 @@ export async function simulateProcessing(
       .update(videosTable)
       .set({ status: "failed", errorMessage: String(err), updatedAt: new Date() })
       .where(eq(videosTable.id, videoId));
+
+    broadcast({ type: "video_failed", videoId, error: String(err) });
   }
 }

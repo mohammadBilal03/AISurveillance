@@ -4,9 +4,9 @@ import {
   useGetEntityCounts, getGetEntityCountsQueryKey,
 } from "@workspace/api-client-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import { EntityIcon } from "@/components/EntityIcon";
 import { Camera, Video, Users, Activity, AlertTriangle, Radio, Clock } from "lucide-react";
+import { useRealtime } from "@/hooks/useRealtime";
 
 function StatCard({
   label, value, sub, icon: Icon, accent = false,
@@ -33,7 +33,28 @@ function StatCard({
   );
 }
 
+function WsIndicator({ status }: { status: "connecting" | "connected" | "disconnected" }) {
+  const colors: Record<string, string> = {
+    connected: "bg-green-400",
+    connecting: "bg-amber-400",
+    disconnected: "bg-red-500",
+  };
+  const labels: Record<string, string> = {
+    connected: "Live",
+    connecting: "Connecting…",
+    disconnected: "Disconnected",
+  };
+  return (
+    <div className={`flex items-center gap-2 text-xs font-mono ${status === "connected" ? "text-green-400" : status === "connecting" ? "text-amber-400" : "text-red-400"}`}>
+      <div className={`w-2 h-2 rounded-full ${colors[status]} ${status === "connected" ? "animate-pulse" : ""}`} />
+      {labels[status]}
+    </div>
+  );
+}
+
 export default function Dashboard() {
+  const { status: wsStatus } = useRealtime();
+
   const { data: stats, isLoading: statsLoading } = useGetDashboardStats({
     query: { queryKey: getGetDashboardStatsQueryKey() },
   });
@@ -60,10 +81,7 @@ export default function Dashboard() {
         <h1 className="text-3xl font-mono text-primary font-bold uppercase tracking-widest">
           Command Center
         </h1>
-        <div className="flex items-center gap-2 text-xs font-mono text-green-400">
-          <div className="w-2 h-2 rounded-full bg-green-400 animate-pulse" />
-          System Online
-        </div>
+        <WsIndicator status={wsStatus} />
       </div>
 
       {/* Primary Stats */}
@@ -102,6 +120,11 @@ export default function Dashboard() {
             <CardTitle className="font-mono text-sm uppercase text-primary tracking-widest flex items-center gap-2">
               <Radio className="w-3.5 h-3.5 animate-pulse" />
               Live Activity Feed
+              {wsStatus === "connected" && (
+                <span className="ml-auto text-[10px] font-mono text-green-400/70 uppercase tracking-widest">
+                  ● real-time
+                </span>
+              )}
             </CardTitle>
           </CardHeader>
           <CardContent className="p-0 max-h-96 overflow-y-auto">
@@ -111,8 +134,11 @@ export default function Dashboard() {
               </div>
             ) : (
               <div className="divide-y divide-border/30">
-                {activity.map((item) => (
-                  <div key={item.id} className="flex items-start gap-3 px-5 py-3 hover:bg-muted/20 transition-colors">
+                {activity.map((item, idx) => (
+                  <div
+                    key={`${item.id}-${idx}`}
+                    className="flex items-start gap-3 px-5 py-3 hover:bg-muted/20 transition-colors first:bg-primary/5"
+                  >
                     <div className="mt-0.5">
                       <EntityIcon
                         type={item.entityType ?? ""}
@@ -124,7 +150,7 @@ export default function Dashboard() {
                     </div>
                     <div className="flex items-center gap-1 text-xs text-muted-foreground/60 font-mono flex-shrink-0">
                       <Clock className="w-3 h-3" />
-                      {new Date(item.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                      {new Date(item.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
                     </div>
                   </div>
                 ))}

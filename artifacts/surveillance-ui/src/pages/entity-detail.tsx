@@ -160,7 +160,7 @@ export default function EntityDetail() {
                         {new Date(s.timestamp).toLocaleString()}
                       </div>
                       <div className="font-mono text-xs text-muted-foreground/70">
-                        Confidence: {Math.round(s.confidence * 100)}%
+                        Confidence: {Math.round((s.confidence ?? 0) * 100)}%
                       </div>
                     </div>
                   </div>

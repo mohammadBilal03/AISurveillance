@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useListEntities, getListEntitiesQueryKey } from "@workspace/api-client-react";
+import type { ListEntitiesType } from "@workspace/api-client-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -16,7 +17,7 @@ export default function Entities() {
 
   const params = {
     ...(search ? { query: search } : {}),
-    ...(typeFilter !== "all" ? { type: typeFilter } : {}),
+    ...(typeFilter !== "all" ? { type: typeFilter as ListEntitiesType } : {}),
     limit: 100,
   };
 
