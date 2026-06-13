@@ -1,118 +1,176 @@
-# SentinelAI — AI-Powered Surveillance Platform
+# SentinelAI
 
-SentinelAI is a city-scale CCTV intelligence platform. It ingests video footage, runs AI-powered detection and cross-camera re-identification, and presents a command-center dashboard for investigative teams.
+> AI-powered city-scale CCTV surveillance and investigation platform.
+
+SentinelAI ingests video footage from networked cameras, runs AI-powered object detection and cross-camera re-identification, and presents a command-center dashboard for investigative teams. Analysts can track suspects, vehicles, and objects across the entire camera network, visualize movement paths on a live map, and build case timelines.
+
+---
+
+## Screenshots
+
+| Command Center | Live Map |
+|---|---|
+| Dashboard with live stats, activity feed, and detection chart | Leaflet map with entity positions and camera markers |
+
+| Entity Search | Video Ingestion |
+|---|---|
+| Filterable grid of tracked entities | Ingest video files and trigger AI processing |
 
 ---
 
 ## Architecture
 
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│                        Client Browser                           │
-│                  React + Vite (surveillance-ui)                  │
-│   Dashboard │ Cameras │ Videos │ Entities │ Map (Leaflet)        │
-└──────────────────────────────┬──────────────────────────────────┘
-                               │ HTTP /api/*
-┌──────────────────────────────▼──────────────────────────────────┐
-│                     Express 5 API Server                         │
-│  /api/cameras    /api/videos    /api/entities   /api/map/*       │
-│  /api/stats/*    /api/healthz                                    │
-│                    Zod validation (drizzle-zod)                  │
-└──────────────────────────────┬──────────────────────────────────┘
-                               │
-┌──────────────────────────────▼──────────────────────────────────┐
-│               PostgreSQL + Drizzle ORM                           │
-│  cameras │ videos │ entities │ detections                        │
-└─────────────────────────────────────────────────────────────────┘
-                               │
-┌──────────────────────────────▼──────────────────────────────────┐
-│                    AI Processor (async)                          │
-│  simulateProcessing() — YOLOv8-style detection simulation        │
-│  Cross-camera Re-ID via reid_id (UUID-stable per entity)         │
-│  Swap in real model: artifacts/api-server/src/lib/ai-processor  │
-└─────────────────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────────┐
+│                        Client Browser                            │
+│               React 19 + Vite  (surveillance-ui)                 │
+│                                                                  │
+│  Command Center │ Live Map │ Entities │ Cameras │ Video Feed     │
+│  TanStack Query │ Wouter routing │ Leaflet │ shadcn/ui           │
+└─────────────────────────────┬────────────────────────────────────┘
+                              │  HTTP  /api/*
+┌─────────────────────────────▼────────────────────────────────────┐
+│                    Express 5 API Server                           │
+│                                                                  │
+│  /api/cameras        — camera CRUD                               │
+│  /api/videos         — video ingestion + AI processing trigger   │
+│  /api/entities       — entity search, tracks, sightings          │
+│  /api/map/*          — entity positions, polylines, camera geo   │
+│  /api/stats/*        — dashboard stats, activity feed, charts    │
+│                                                                  │
+│  Zod validation (drizzle-zod) · Pino structured logging          │
+└─────────────────────────────┬────────────────────────────────────┘
+                              │
+┌─────────────────────────────▼────────────────────────────────────┐
+│                  PostgreSQL 16 + Drizzle ORM                      │
+│                                                                  │
+│  cameras  ·  videos  ·  entities  ·  detections                  │
+└─────────────────────────────┬────────────────────────────────────┘
+                              │
+┌─────────────────────────────▼────────────────────────────────────┐
+│               AI Processor  (async, background)                   │
+│                                                                  │
+│  simulateProcessing() — synthetic YOLOv8-style detection         │
+│  Cross-camera Re-ID via stable reid_id per entity                │
+│  Swap in real model: artifacts/api-server/src/lib/ai-processor   │
+└──────────────────────────────────────────────────────────────────┘
 ```
 
-## Tech Stack
+### Technology Stack
 
 | Layer | Technology |
-|-------|-----------|
-| Frontend | React 19, Vite, TanStack Query, Wouter, Tailwind CSS v4, shadcn/ui, Leaflet |
+|---|---|
+| Frontend | React 19, Vite 7, TanStack Query v5, Wouter, Tailwind CSS v4, shadcn/ui, Leaflet / react-leaflet |
 | Backend | Node.js 24, Express 5, Zod, Pino |
 | Database | PostgreSQL 16, Drizzle ORM |
-| Contracts | OpenAPI 3.1, Orval codegen |
+| API Contracts | OpenAPI 3.1 spec → Orval codegen (React Query hooks + Zod schemas) |
 | Monorepo | pnpm workspaces |
-| Container | Docker + docker-compose |
+| Container | Docker multi-stage build, docker-compose, nginx |
+
+### Monorepo Layout
+
+```
+.
+├── artifacts/
+│   ├── api-server/          # Express API (port 5000/8080)
+│   │   └── src/
+│   │       ├── routes/      # cameras, videos, entities, map, stats
+│   │       ├── lib/
+│   │       │   └── ai-processor.ts   ← swap in real YOLOv8 here
+│   │       └── app.ts
+│   └── surveillance-ui/     # React + Vite frontend (port 18692 dev)
+│       └── src/
+│           └── pages/       # dashboard, cameras, videos, entities, entity-detail, map
+├── lib/
+│   ├── api-spec/            # openapi.yaml (source of truth) + orval config
+│   ├── api-zod/             # generated Zod schemas (used by API server)
+│   ├── api-client-react/    # generated React Query hooks (used by UI)
+│   └── db/                  # Drizzle schema + migrations
+├── Dockerfile
+├── docker-compose.yml
+└── nginx.conf
+```
+
+---
 
 ## Database Schema
 
 ### `cameras`
 | Column | Type | Description |
-|--------|------|-------------|
+|---|---|---|
 | id | serial PK | |
 | name | text | Human-readable name |
 | location | text | Location description |
 | latitude | real | GPS latitude |
 | longitude | real | GPS longitude |
 | stream_url | text | RTSP/HLS stream URL |
-| status | varchar(20) | active \| inactive \| error |
+| status | varchar(20) | `active` \| `inactive` \| `error` |
 
 ### `videos`
 | Column | Type | Description |
-|--------|------|-------------|
+|---|---|---|
 | id | serial PK | |
-| camera_id | int FK | References cameras |
+| camera_id | int FK → cameras | |
 | filename | text | Original filename |
-| status | text | pending \| processing \| completed \| failed |
-| processing_progress | int | 0–100% |
+| file_path | text | Server file path |
 | duration_seconds | int | Video length |
-| recorded_at | timestamp | When footage was recorded |
+| recorded_at | timestamp | When footage was captured |
+| status | text | `pending` \| `processing` \| `completed` \| `failed` |
+| processing_progress | int | 0–100 |
+| error_message | text | Error detail if failed |
 
 ### `entities`
 | Column | Type | Description |
-|--------|------|-------------|
+|---|---|---|
 | id | serial PK | |
-| type | text | person \| vehicle \| object |
+| type | text | `person` \| `vehicle` \| `object` |
 | reid_id | text UNIQUE | Cross-camera re-identification hash |
 | label | text | Investigator-assigned label |
-| first_seen_at | timestamp | |
-| last_seen_at | timestamp | |
+| notes | text | Case notes |
+| first_seen_at | timestamp | Earliest detection time |
+| last_seen_at | timestamp | Latest detection time |
 
 ### `detections`
 | Column | Type | Description |
-|--------|------|-------------|
+|---|---|---|
 | id | serial PK | |
-| video_id | int FK | |
-| entity_id | int FK | |
+| video_id | int FK → videos | |
+| entity_id | int FK → entities | |
 | entity_type | text | Denormalized type |
-| frame_timestamp | timestamp | UTC time of frame |
-| latitude | real | GPS-projected location |
-| longitude | real | GPS-projected location |
-| confidence | real | 0.0–1.0 |
-| bbox | text JSON | {x, y, w, h} bounding box |
+| frame_timestamp | timestamp | UTC time of the frame |
+| latitude | real | GPS-projected latitude |
+| longitude | real | GPS-projected longitude |
+| confidence | real | 0.0–1.0 model confidence |
+| bbox | text JSON | `{x, y, w, h}` bounding box in pixels |
 
 ---
 
 ## REST API Reference
 
-Base URL: `/api`
+All endpoints are prefixed with `/api`.
 
 ### Health
-| Method | Path | Description |
-|--------|------|-------------|
-| GET | `/healthz` | Liveness check |
+
+```
+GET /api/healthz
+```
+Response: `{ "status": "ok", "ts": "..." }`
+
+---
 
 ### Cameras
-| Method | Path | Description |
-|--------|------|-------------|
-| GET | `/cameras` | List all cameras |
-| POST | `/cameras` | Register new camera |
-| GET | `/cameras/:id` | Get camera by ID |
-| PATCH | `/cameras/:id` | Update camera |
-| DELETE | `/cameras/:id` | Delete camera |
 
-**POST /cameras body:**
-```json
+#### List cameras
+```http
+GET /api/cameras
+```
+Response: `Camera[]`
+
+#### Register camera
+```http
+POST /api/cameras
+Content-Type: application/json
+
 {
   "name": "Times Square North",
   "location": "42nd St & 7th Ave",
@@ -123,123 +181,334 @@ Base URL: `/api`
 }
 ```
 
-### Videos
-| Method | Path | Description |
-|--------|------|-------------|
-| GET | `/videos` | List videos (query: cameraId, status, limit, offset) |
-| POST | `/videos` | Ingest video record |
-| GET | `/videos/:id` | Get video by ID |
-| DELETE | `/videos/:id` | Delete video |
-| POST | `/videos/:id/process` | Trigger AI processing |
-| GET | `/videos/:id/detections` | List detections for video |
+#### Get / Update / Delete camera
+```http
+GET    /api/cameras/:id
+PATCH  /api/cameras/:id   { "name": "...", "status": "inactive" }
+DELETE /api/cameras/:id
+```
 
-**POST /videos/:id/process response:**
+---
+
+### Videos
+
+#### List videos
+```http
+GET /api/videos?cameraId=1&status=completed&limit=50&offset=0
+```
+
+#### Ingest video
+```http
+POST /api/videos
+Content-Type: application/json
+
+{
+  "cameraId": 1,
+  "filename": "cam1_20260612.mp4",
+  "filePath": "/data/recordings/cam1_20260612.mp4",
+  "durationSeconds": 3600,
+  "recordedAt": "2026-06-12T08:00:00Z"
+}
+```
+
+#### Trigger AI processing
+```http
+POST /api/videos/:id/process
+```
+Returns `202 Accepted`:
 ```json
 {
-  "videoId": 4,
+  "videoId": 5,
   "status": "processing",
   "startedAt": "2026-06-12T10:30:00.000Z",
   "estimatedSeconds": 18
 }
 ```
+Processing runs in the background. Poll `GET /api/videos/:id` and watch `processingProgress` (0–100) and `status`.
 
-### Entities
-| Method | Path | Description |
-|--------|------|-------------|
-| GET | `/entities` | Search entities (query: type, query, startTime, endTime, limit) |
-| GET | `/entities/:id` | Get entity by ID |
-| PATCH | `/entities/:id` | Update entity label/notes |
-| GET | `/entities/:id/tracks` | Movement track (GPS points) |
-| GET | `/entities/:id/sightings` | Cross-camera sightings |
-
-### Map
-| Method | Path | Description |
-|--------|------|-------------|
-| GET | `/map/entities` | Entity last-known positions (query: type, startTime, endTime) |
-| GET | `/map/tracks` | Movement polylines (query: entityIds, startTime, endTime) |
-| GET | `/map/cameras` | Camera positions with status |
-
-### Stats
-| Method | Path | Description |
-|--------|------|-------------|
-| GET | `/stats/dashboard` | Aggregate platform stats |
-| GET | `/stats/activity` | Recent detection activity feed |
-| GET | `/stats/entity-counts` | Entity counts by type + detection heatmap |
+#### Get detections for video
+```http
+GET /api/videos/:id/detections?entityType=person
+```
 
 ---
 
-## Development
+### Entities
+
+#### Search entities
+```http
+GET /api/entities?type=person&query=Suspect&startTime=2026-06-12T00:00:00Z&limit=50
+```
+Query params: `type`, `query` (label search), `startTime`, `endTime`, `limit`, `offset`
+
+#### Get entity
+```http
+GET /api/entities/:id
+```
+
+#### Update entity label / notes
+```http
+PATCH /api/entities/:id
+Content-Type: application/json
+
+{ "label": "Suspect A", "notes": "Spotted near Times Square at 10:30" }
+```
+
+#### Get movement track
+```http
+GET /api/entities/:id/tracks
+```
+Returns GPS track points ordered by time:
+```json
+[
+  {
+    "timestamp": "2026-06-12T10:15:00.000Z",
+    "latitude": 40.758,
+    "longitude": -73.9855,
+    "cameraId": 3,
+    "cameraName": "Times Square Camera 3",
+    "confidence": 0.91
+  }
+]
+```
+
+#### Get cross-camera sightings
+```http
+GET /api/entities/:id/sightings
+```
+
+---
+
+### Map
+
+#### Entity last-known positions
+```http
+GET /api/map/entities?type=person&startTime=2026-06-12T00:00:00Z
+```
+
+#### Movement polylines (for multiple entities)
+```http
+GET /api/map/tracks?entityIds=1,2,3&startTime=...&endTime=...
+```
+
+#### Camera positions with status
+```http
+GET /api/map/cameras
+```
+
+---
+
+### Stats
+
+#### Dashboard summary
+```http
+GET /api/stats/dashboard
+```
+```json
+{
+  "totalCameras": 5,
+  "activeCameras": 4,
+  "totalVideos": 5,
+  "processedVideos": 3,
+  "processingQueue": 2,
+  "totalEntities": 6,
+  "personCount": 3,
+  "vehicleCount": 2,
+  "objectCount": 1,
+  "totalDetections": 51,
+  "recentDetections": 51
+}
+```
+
+#### Activity feed
+```http
+GET /api/stats/activity?limit=20
+```
+
+#### Entity counts + hourly detection heatmap
+```http
+GET /api/stats/entity-counts
+```
+
+---
+
+## Local Development
 
 ### Prerequisites
-
 - Node.js 24+
-- pnpm 10+
-- PostgreSQL 16 (or use Docker)
+- pnpm 10+  (`npm i -g pnpm`)
+- PostgreSQL 16 running locally
 
 ### Setup
 
 ```bash
-# Install dependencies
+# 1. Clone the repo
+git clone https://github.com/YOUR_USERNAME/sentinel-ai.git
+cd sentinel-ai
+
+# 2. Install dependencies
 pnpm install
 
-# Push DB schema
-DATABASE_URL=postgres://... pnpm --filter @workspace/db run push
+# 3. Copy environment variables
+cp .env.example .env
+# Edit .env and set DATABASE_URL
 
-# Seed example data
-DATABASE_URL=postgres://... pnpm --filter @workspace/db run seed
+# 4. Push the database schema
+pnpm --filter @workspace/db run push
 
-# Start API server
+# 5. Start the API server (terminal 1)
 pnpm --filter @workspace/api-server run dev
 
-# Start frontend (separate terminal)
+# 6. Start the frontend (terminal 2)
 pnpm --filter @workspace/surveillance-ui run dev
 ```
 
-### Codegen
+The UI will be at `http://localhost:18692` and the API at `http://localhost:8080/api`.
 
-After modifying `lib/api-spec/openapi.yaml`:
+### Regenerate API code after schema changes
 
+Edit `lib/api-spec/openapi.yaml`, then:
 ```bash
 pnpm --filter @workspace/api-spec run codegen
+pnpm run typecheck
 ```
 
 ---
 
-## Docker
+## Docker Deployment
+
+### Quick start
 
 ```bash
-# Build and start all services
-docker-compose up --build
+# 1. Copy env file
+cp .env.example .env
+# Edit .env — set DB_PASSWORD (and optionally SESSION_SECRET)
 
-# API: http://localhost:5000/api
-# UI:  http://localhost:80
+# 2. Build and start all services
+docker compose up --build -d
+
+# API  → http://localhost:5000/api
+# UI   → http://localhost:80
 ```
 
-Environment variables for docker-compose:
-- `DB_PASSWORD` — PostgreSQL password (default: `sentinelpass`)
+### Services
+
+| Service | Port | Description |
+|---|---|---|
+| `db` | 5432 | PostgreSQL 16 |
+| `api` | 5000 | Express API server |
+| `ui` | 80 | nginx serving React SPA + proxying /api |
+
+### Run DB migrations in Docker
+
+```bash
+# After first start, run schema push against the containerized DB:
+docker compose exec api node -e "
+  const { drizzle } = require('drizzle-orm/node-postgres');
+  // or use the push script from the host with DATABASE_URL pointing to localhost:5432
+"
+
+# Easier: run push from the host while Docker DB is running:
+DATABASE_URL=postgres://sentinel:yourpassword@localhost:5432/sentinel_ai \
+  pnpm --filter @workspace/db run push
+```
+
+### Environment variables
+
+| Variable | Required | Description |
+|---|---|---|
+| `DATABASE_URL` | Yes | Postgres connection string |
+| `SESSION_SECRET` | Yes | Random hex string for session signing |
+| `DB_PASSWORD` | Docker only | PostgreSQL password (used in docker-compose.yml) |
+| `PORT` | Auto-set | API server port (set by workflow/container) |
+
+### Production tips
+
+- Set `SESSION_SECRET` to a long random value: `openssl rand -hex 32`
+- Put nginx behind a TLS-terminating load balancer (AWS ALB, Cloudflare, etc.)
+- Use a managed PostgreSQL instance (RDS, Supabase, Neon) and set `DATABASE_URL` accordingly — remove the `db` service from `docker-compose.yml`
+- For real AI processing, deploy a Python sidecar (FastAPI + YOLOv8) and call it from `ai-processor.ts`
+
+---
+
+## Push to GitHub
+
+### First time setup
+
+```bash
+# 1. Create a new repo on GitHub (github.com → New repository)
+#    Name: sentinel-ai   Visibility: Private   Do NOT initialize with README
+
+# 2. In your terminal, add the remote and push:
+git remote add origin https://github.com/YOUR_USERNAME/sentinel-ai.git
+git branch -M main
+git push -u origin main
+```
+
+### On Replit specifically
+
+Replit has a built-in **Git** panel (left sidebar → the branch icon). You can:
+1. Click **Connect to GitHub**
+2. Authorize Replit to access your GitHub account
+3. Click **Create a GitHub repository** → name it `sentinel-ai`
+4. Click **Push** — all commits are pushed automatically
+
+Or use the Shell tab and run the commands above.
 
 ---
 
 ## Swapping in Real AI
 
-The AI processor lives at `artifacts/api-server/src/lib/ai-processor.ts`.
+The integration point is `artifacts/api-server/src/lib/ai-processor.ts`.
 
-`simulateProcessing(videoId, cameraId, durationSeconds)` is the integration point. Replace the synthetic detection loop with:
+The `simulateProcessing(videoId, cameraId, durationSeconds)` function is what you replace. Here's the swap-in guide:
 
-1. **Download video** from `filePath` or `streamUrl`
-2. **Run YOLOv8** inference frame-by-frame (e.g. via Python subprocess or FastAPI sidecar)
-3. **Run Re-ID model** (e.g. OSNet, StrongReID) to assign stable `reidId`
-4. **Project detections** to GPS coordinates using camera calibration matrix
-5. **Write detections** to DB using the same `db.insert(detectionsTable)` pattern
+```typescript
+export async function simulateProcessing(videoId, cameraId, durationSeconds) {
+  // STEP 1: Get the video file path from the database
+  const video = await db.select().from(videosTable).where(eq(videosTable.id, videoId));
+  const filePath = video[0].filePath;
 
-The rest of the platform (API, UI, map) consumes these detections automatically.
+  // STEP 2: Call your Python/YOLOv8 sidecar via HTTP
+  const response = await fetch("http://ai-sidecar:8000/process", {
+    method: "POST",
+    body: JSON.stringify({ videoPath: filePath, cameraId }),
+    headers: { "Content-Type": "application/json" }
+  });
+
+  // STEP 3: Sidecar returns detections + reid_ids
+  const { detections } = await response.json();
+  // detections: [{ reidId, type, frameTimestamp, bbox, confidence, lat, lng }]
+
+  // STEP 4: Write to DB — same pattern as the simulation
+  for (const d of detections) {
+    const entityId = await getOrCreateEntity(d.type, d.reidId, new Date(d.frameTimestamp));
+    await db.insert(detectionsTable).values({ videoId, entityId, ...d });
+  }
+
+  // STEP 5: Mark complete
+  await db.update(videosTable).set({ status: "completed", processingProgress: 100 });
+}
+```
+
+The map, entity search, and dashboard all consume `detections` — no other code changes needed.
 
 ---
 
 ## Architecture Decisions
 
-- **Contract-first OpenAPI**: `lib/api-spec/openapi.yaml` is the single source of truth. Orval generates typed React Query hooks and Zod schemas — no drift between client and server.
-- **Re-ID via stable UUIDs**: Each entity gets a `reidId` (stable hash) at detection time. Cross-camera matching updates `lastSeenAt` and appends detections to the same entity record.
-- **AI processor is async**: `POST /videos/:id/process` returns `202 Accepted` immediately; the simulation runs in the background. Frontend polls via `getListVideosQueryKey()` invalidation.
-- **GPS projection stub**: Detections store `latitude`/`longitude` directly. In production, replace with a camera-homography projection from pixel (x, y) → world coordinates.
-- **Drizzle ORM + raw SQL**: Simple CRUD uses Drizzle query builder; complex aggregations (entity counts per camera, activity feed joins) use tagged `sql\`...\`` for full SQL expressiveness.
+1. **Contract-first OpenAPI**: `lib/api-spec/openapi.yaml` is the single source of truth. Orval auto-generates typed React Query hooks and Zod schemas on every schema change — no manual client/server drift.
+
+2. **Re-ID via stable UUIDs**: Each entity gets a `reid_id` (a UUID-prefix string) assigned at detection time. Cross-camera matching works by sharing the same `reid_id` — when a new detection arrives with a known `reid_id`, it's attached to the existing entity record.
+
+3. **Async AI processing (202 pattern)**: `POST /videos/:id/process` returns `202 Accepted` immediately. The AI runs in the background and writes progress to the database. The frontend polls `getListVideosQueryKey()` every few seconds via TanStack Query invalidation.
+
+4. **GPS projection stub**: Detections store `latitude`/`longitude` directly. In production, replace with a per-camera homography matrix that projects pixel `(x, y)` → world coordinates using camera calibration.
+
+5. **Drizzle ORM + raw SQL**: Simple CRUD uses Drizzle's query builder. Complex aggregations (entity counts per camera, cross-camera sighting dedup, hourly heatmaps) use tagged `sql\`...\`` for full SQL expressiveness without an ORM fighting you.
+
+---
+
+## License
+
+MIT
